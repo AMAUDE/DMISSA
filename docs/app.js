@@ -58,7 +58,7 @@ function afficherLocalites(liste,choisie){
   const sub=$('#locsub');if(sub)sub.textContent='Plans de Lotissement · '+choisie.nom;
   const sel=$('#loc');if(!sel)return;
   sel.innerHTML=liste.map(l=>`<option value="${esc(l.id)}"${l.id===choisie.id?' selected':''}>${esc(l.nom)}</option>`).join('');
-  sel.hidden=liste.length<2;
+  $('#locsel').hidden=liste.length<2;
   sel.onchange=()=>changerLocalite(sel.value);
 }
 
@@ -70,8 +70,8 @@ function changerLocalite(id){
   loaded=false;plans=[];byId={};zones=[];cmtTarget=null;
   for(const k of Object.keys(COUCHES_VIS))delete COUCHES_VIS[k];
   Object.assign(S,{mode:'overview',q:'',types:new Set([0,1,2]),arr:'all',srcs:new Set([0,1,2]),confs:new Set([0,1,2]),sel:null,zone:null});
-  $('#side').innerHTML='';$('#legend').innerHTML='';$('#couches').hidden=true;hint('');
-  const ld=$('#loader');ld.textContent='Chargement des plans…';ld.style.display='';
+  $('#side').innerHTML='';$('#legend').innerHTML='';$('#couches').hidden=true;$('#couches').innerHTML='';hint('');
+  const ld=$('#loader');ld.textContent='Chargement de '+(id||'')+'…';ld.style.display='';
   boot(id);
 }
 async function boot(forcee){
@@ -97,22 +97,27 @@ function allBbox(list){return list.reduce((a,p)=>[Math.min(a[0],p.bbox[0]),Math.
 /* ====== carte ====== */
 const BASES={
   plan:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'],attr:'Esri, HERE, Garmin, © OpenStreetMap'},
-  sat:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],attr:'Esri World Imagery'}
+  sat:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],attr:'Esri World Imagery'},
+  ref:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],attr:'Esri'}
 };
+let FOND='plan',OPAC=0.6;
 function initMap(lots,zonesGJ){
   const b=allBbox(plans);
   map=new maplibregl.Map({container:'map',bounds:[[b[0],b[1]],[b[2],b[3]]],fitBoundsOptions:{padding:40},
     style:{version:8,glyphs:'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',sources:{
       plan:{type:'raster',tiles:BASES.plan.tiles,tileSize:256,maxzoom:16,attribution:BASES.plan.attr},
-      sat:{type:'raster',tiles:BASES.sat.tiles,tileSize:256,maxzoom:19,attribution:BASES.sat.attr}},
-      layers:[{id:'plan',type:'raster',source:'plan'},{id:'sat',type:'raster',source:'sat',layout:{visibility:'none'}}]}});
-  map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
+      sat:{type:'raster',tiles:BASES.sat.tiles,tileSize:256,maxzoom:19,attribution:BASES.sat.attr},
+      ref:{type:'raster',tiles:BASES.ref.tiles,tileSize:256,maxzoom:19,attribution:BASES.ref.attr}},
+      layers:[{id:'plan',type:'raster',source:'plan',layout:{visibility:FOND==='plan'?'visible':'none'}},{id:'sat',type:'raster',source:'sat',layout:{visibility:FOND==='plan'?'none':'visible'}},{id:'ref',type:'raster',source:'ref',layout:{visibility:FOND==='hyb'?'visible':'none'}}]}});
+  map.addControl(new maplibregl.NavigationControl({showCompass:false,visualizePitch:false}),'top-right');
+  map.addControl(new CtrlVueEnsemble(),'top-right');
+  try{map.addControl(new maplibregl.FullscreenControl({container:$('#mapwrap')}),'top-right')}catch{}
   map.addControl(new maplibregl.ScaleControl({unit:'metric'}),'bottom-right');
   map.once('style.load',()=>{
     map.addSource('lots',{type:'geojson',data:lots,tolerance:0.4,buffer:16});
     map.addSource('zones',{type:'geojson',data:zonesGJ});
     map.addSource('labels',{type:'geojson',data:{type:'FeatureCollection',features:plans.map(p=>({type:'Feature',properties:{p:p.id,nom:p.nom},geometry:{type:'Point',coordinates:[(p.bbox[0]+p.bbox[2])/2,(p.bbox[1]+p.bbox[3])/2]}}))}});
-    map.addLayer({id:'lots-fill',type:'fill',source:'lots',paint:{'fill-color':'#999','fill-opacity':0.62}});
+    map.addLayer({id:'lots-fill',type:'fill',source:'lots',paint:{'fill-color':'#999','fill-opacity':OPAC}});
     map.addLayer({id:'lots-line',type:'line',source:'lots',minzoom:14.5,paint:{'line-color':'#ffffff','line-width':0.6,'line-opacity':0.9}});
     map.addLayer({id:'chev-lots',type:'fill',source:'lots',minzoom:14,layout:{visibility:'none'},paint:{'fill-color':RED,'fill-opacity':0.75}});
     map.addLayer({id:'chev-lots-line',type:'line',source:'lots',minzoom:14,layout:{visibility:'none'},paint:{'line-color':'#fff','line-width':0.7}});
@@ -131,12 +136,34 @@ function initMap(lots,zonesGJ){
 function onLotClick(e){
   const f=e.features[0],p=byId[f.properties.p];if(!p)return;
   const lot=[f.properties.i?'Îlot '+esc(f.properties.i):'',f.properties.l?'Lot '+esc(f.properties.l):'',f.properties.u?esc(f.properties.u):''].filter(Boolean).join(' · ');
-  const btn=S.mode==='chev'?'':`<br><a href="#" onclick="selectPlan(${p.id});return false">Isoler ce lotissement</a>`;
-  new maplibregl.Popup({closeButton:false,maxWidth:'280px'}).setLngLat(e.lngLat).setHTML(`<b>${esc(p.nom)}</b><br>${lot||'<span style="color:#888">Entité sans numéro</span>'}${S.mode==='conf'?'<br><b style="color:'+CONF_COL[p.cf]+'">'+CONF_LAB[p.cf]+'</b>':''}${btn}`).addTo(map);
+  const btn=S.mode==='chev'?'':`<button class="lnk" onclick="selectPlan(${p.id})">Isoler ce lotissement →</button>`;
+  infobulle(e.lngLat,esc(p.nom),`<div>${lot||'<span class="k">Entité sans numéro</span>'}</div><div style="margin-top:6px">${planTags(p)}</div>${btn}`);
 }
-$('#basemap').onclick=e=>{const b=e.target.closest('button');if(!b||!map)return;
-  document.querySelectorAll('#basemap button').forEach(x=>x.classList.toggle('on',x===b));
-  map.setLayoutProperty('plan','visibility',b.dataset.b==='plan'?'visible':'none');map.setLayoutProperty('sat','visibility',b.dataset.b==='sat'?'visible':'none')};
+function appliquerFond(){
+  document.querySelectorAll('#basemap button').forEach(x=>{const on=x.dataset.b===FOND;x.classList.toggle('on',on);x.setAttribute('aria-checked',on)});
+  if(!map)return;const v=(l,o)=>map.setLayoutProperty(l,'visibility',o?'visible':'none');
+  v('plan',FOND==='plan');v('sat',FOND!=='plan');v('ref',FOND==='hyb');
+}
+$('#basemap').onclick=e=>{const b=e.target.closest('button');if(!b)return;FOND=b.dataset.b;appliquerFond()};
+$('#basemap').onkeydown=e=>{if(!/Arrow(Left|Right)/.test(e.key))return;const bs=[...document.querySelectorAll('#basemap button')],i=bs.findIndex(x=>x.dataset.b===FOND);
+  const n=bs[(i+(e.key==='ArrowRight'?1:bs.length-1))%bs.length];FOND=n.dataset.b;appliquerFond();n.focus();e.preventDefault()};
+$('#op').oninput=e=>{OPAC=e.target.value/100;$('#opv').textContent=e.target.value+' %';if(map&&map.getLayer('lots-fill'))map.setPaintProperty('lots-fill','fill-opacity',OPAC)};
+/* panneaux repliables (Carte, Légende) */
+const REPLIE={mapctl:innerWidth<800,legend:innerWidth<800};
+function bindReplier(el){const b=el.querySelector('.ph');if(!b)return;el.classList.toggle('ferme',REPLIE[el.id]);b.setAttribute('aria-expanded',!REPLIE[el.id]);
+  b.onclick=()=>{REPLIE[el.id]=!REPLIE[el.id];el.classList.toggle('ferme',REPLIE[el.id]);b.setAttribute('aria-expanded',!REPLIE[el.id])}}
+bindReplier($('#mapctl'));
+/* bouton « vue d'ensemble » : recadre sur toute la localité */
+class CtrlVueEnsemble{
+  onAdd(m){this._m=m;const d=document.createElement('div');d.className='maplibregl-ctrl maplibregl-ctrl-group ctrl-home';
+    d.innerHTML='<button type="button" title="Vue d\'ensemble de la localité" aria-label="Vue d\'ensemble de la localité"><svg class="ico" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg></button>';
+    d.querySelector('button').onclick=()=>{const b=allBbox(plans);m.fitBounds([[b[0],b[1]],[b[2],b[3]]],{padding:60,duration:700})};this._c=d;return d}
+  onRemove(){this._c.remove()}
+}
+/* info-bulle de la carte */
+function infobulle(lngLat,titre,corps){
+  return new maplibregl.Popup({closeButton:true,maxWidth:'300px',offset:6}).setLngLat(lngLat).setHTML(`<div class="pp"><div class="pt">${titre}</div><div class="pc">${corps}</div></div>`).addTo(map);
+}
 
 /* ====== couches supplémentaires (rubrique « couches » de config.json) ====== */
 const COUCHES_VIS={};
@@ -157,19 +184,19 @@ function ajouterCouches(){
     const clic=ids.find(x=>!x.endsWith('-lb'));
     map.on('click',clic,e=>{const f=e.features[0],pr=f.properties||{};
       const champs=(c.champs_info&&c.champs_info.length?c.champs_info:Object.keys(pr).slice(0,8));
-      const lignes=champs.filter(k=>pr[k]!=null&&pr[k]!=='').map(k=>`<div><span style="color:#6b7a8c">${esc(k)}</span> : ${esc(pr[k])}</div>`).join('');
-      new maplibregl.Popup({closeButton:false,maxWidth:'280px'}).setLngLat(e.lngLat).setHTML(`<b>${esc(c.nom||c.id)}</b>${lignes||''}`).addTo(map)});
+      const lignes=champs.filter(k=>pr[k]!=null&&pr[k]!=='').map(k=>`<div><span class="k">${esc(k)}</span> : ${esc(pr[k])}</div>`).join('');
+      infobulle(e.lngLat,esc(c.nom||c.id),lignes||'<span class="k">Aucune information</span>')});
     map.on('mouseenter',clic,()=>map.getCanvas().style.cursor='pointer');map.on('mouseleave',clic,()=>map.getCanvas().style.cursor='');
   });
   const box=$('#couches');if(!box)return;
   box.hidden=!defs.length;
-  box.innerHTML='<b>Couches</b>'+defs.map(c=>`<label><input type="checkbox" data-c="${esc(c.id)}"${COUCHES_VIS[c.id]?' checked':''}><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</label>`).join('');
+  box.innerHTML='<div class="lbl">Couches</div>'+defs.map(c=>`<label><input type="checkbox" data-c="${esc(c.id)}"${COUCHES_VIS[c.id]?' checked':''}><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</label>`).join('');
   box.onchange=e=>{const id=e.target.dataset.c,c=defs.find(x=>x.id===id);if(!c)return;COUCHES_VIS[id]=e.target.checked;
     c._ids.forEach(l=>map.setLayoutProperty(l,'visibility',e.target.checked?'visible':'none'));legend()};
 }
 function legendeCouches(){
   const on=couchesDef().filter(c=>COUCHES_VIS[c.id]);if(!on.length)return '';
-  return '<b style="display:block;margin-top:8px">Couches</b>'+on.map(c=>`<div><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</div>`).join('');
+  return '<b>Couches</b>'+on.map(c=>`<div><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</div>`).join('');
 }
 
 /* ====== filtrage ====== */
@@ -218,16 +245,19 @@ function applyMap(){
 function legend(){
   const row=(c,t)=>`<div><i style="background:${c}"></i>${t}</div>`;let h='';
   if(S.mode==='overview')h='<b>'+esc(CFG.categories.type.titre)+'</b>'+TYPE_LAB.map((t,i)=>row(TYPE_COL[i],t)).join('');
-  else if(S.mode==='conf')h='<b>'+esc(CFG.categories.conformite.titre)+'</b>'+[1,0,2].filter(i=>i<2||plans.some(p=>p.cf===2)).map(i=>row(CONF_COL[i],CONF_LAB[i])).join('')+(CFG.categories.conformite.note?'<div style="color:#6b7a8c;max-width:170px">'+esc(CFG.categories.conformite.note)+'</div>':'');
+  else if(S.mode==='conf')h='<b>'+esc(CFG.categories.conformite.titre)+'</b>'+[1,0,2].filter(i=>i<2||plans.some(p=>p.cf===2)).map(i=>row(CONF_COL[i],CONF_LAB[i])).join('')+(CFG.categories.conformite.note?'<div class="note">'+esc(CFG.categories.conformite.note)+'</div>':'');
   else if(S.mode==='direction')h='<b>'+esc(CFG.categories.direction.titre)+'</b>'+SRC_LAB.map((t,i)=>row(SRC_COL[i],t)).join('');
-  else h='<b>Chevauchement</b>'+row(RED,'Zone de chevauchement')+(S.zone?ZCOL.map((c,i)=>row(c,'Lotissement '+ZLET[i])).join('')+'<div style="color:#6b7a8c">Zoomez pour voir les lots</div>':'<div style="color:#6b7a8c">Zoomez pour voir les lots<br>en conflit</div>');
-  $('#legend').innerHTML=h+legendeCouches();
+  else h='<b>Chevauchement</b>'+row(RED,'Zone de chevauchement')+(S.zone?ZCOL.map((c,i)=>row(c,'Lotissement '+ZLET[i])).join('')+'<div class="note">Zoomez pour voir les lots</div>':'<div class="note">Zoomez pour voir les lots en conflit</div>');
+    const lg=$('#legend');
+  lg.innerHTML=`<button class="ph" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Légende<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="pb">${h}${legendeCouches()}</div>`;
+  bindReplier(lg);
 }
 function hint(t){const h=$('#hint');if(!t){h.style.display='none';return}h.textContent=t;h.style.display='block'}
 
 /* ====== navigation ====== */
 function setMode(m){
   S.mode=m;S.sel=null;S.zone=null;
+  document.querySelectorAll('.maplibregl-popup').forEach(x=>x.remove());
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
   hint('');renderSide();applyMap();
   if(map)map.fitBounds([[allBbox(plans)[0],allBbox(plans)[1]],[allBbox(plans)[2],allBbox(plans)[3]]],{padding:40});
@@ -249,11 +279,16 @@ function clearZone(){S.zone=null;renderSide();applyMap();hint('');const b=allBbo
 window.selectPlan=selectPlan;
 
 /* ====== panneau latéral ====== */
-const tag=(t,c)=>`<span class="tag" style="background:${c}">${esc(t)}</span>`;
+/* texte sombre sur les couleurs claires (contraste WCAG) */
+function encre(c){const m=/^#?([0-9a-f]{6})$/i.exec(String(c||''));if(!m)return '#fff';const n=parseInt(m[1],16),f=v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4};
+  const L=.2126*f(n>>16&255)+.7152*f(n>>8&255)+.0722*f(n&255);return L>.3?'#0f2a43':'#fff'}
+const tag=(t,c)=>`<span class="tag" style="background:${c};color:${encre(c)}">${esc(t)}</span>`;
 const confTag=p=>tag(CONF_LAB[p.cf],CONF_COL[p.cf]);
 const planTags=p=>(S.mode==='conf'?confTag(p):'')+tag(TYPE_LAB[p.t],TYPE_COL[p.t])+tag(SRC_LAB[p.s],SRC_COL[p.s])+(p.a?tag('Arrêté','#0f2a43'):'<span class="tag out">Sans arrêté</span>');
 function renderSide(){
-  const el=$('#side');
+  const el=$('#side'),st=el.scrollTop,ae=document.activeElement;
+  let sel=null;if(ae&&el.contains(ae)&&ae.tagName==='BUTTON'&&ae.parentElement&&ae.parentElement.id){const d=Object.entries(ae.dataset)[0];if(d)sel=`#${ae.parentElement.id} [data-${d[0]}="${d[1]}"]`}
+  queueMicrotask(()=>{el.scrollTop=st;if(sel){const n=el.querySelector(sel);if(n)n.focus()}});
   if(S.mode==='overview')el.innerHTML=overviewHTML();
   else if(S.mode==='direction')el.innerHTML=directionHTML();
   else if(S.mode==='conf')el.innerHTML=confHTML();
@@ -261,13 +296,15 @@ function renderSide(){
   bindSide();refreshList();if(S.sel)loadComments(PFX+'plan:'+S.sel);if(S.zone)loadComments(PFX+'zone:'+S.zone);
 }
 function counts(f){const c=[0,0,0];plans.filter(f).forEach(p=>c[0]++);return c[0]}
+function filtresActifs(){return S.mode==='direction'?S.srcs.size<3:S.mode==='conf'?S.confs.size<3:(S.types.size<3||S.arr!=='all')}
+const resetBtn=()=>filtresActifs()?'<button class="lnk" id="reset">↺ Réinitialiser</button>':'';
 function overviewHTML(){
   const nT=[0,1,2].map(i=>plans.filter(p=>p.t===i).length), nA=plans.filter(p=>p.a).length;
   return `
   <div class="sec"><div class="kpis"><div class="kpi"><b>${plans.length}</b><span>lotissements</span></div><div class="kpi"><b>${nA}</b><span>avec n° d'arrêté</span></div><div class="kpi"><b>${plans.length-nA}</b><span>sans n° d'arrêté</span></div></div></div>
   <div class="sec"><h3>Rechercher un lotissement</h3><input type="search" id="q" placeholder="Nom du lotissement ou code-barre…" value="${esc(S.q)}" autocomplete="off"></div>
-  <div class="sec"><h3>${esc(CFG.categories.type.titre)}</h3><div class="chips" id="fTypes">${[0,1,2].map(i=>`<button class="chip ${S.types.has(i)?'on':''}" data-t="${i}"><i style="background:${TYPE_COL[i]}"></i>${TYPE_LAB[i]} <b>${nT[i]}</b></button>`).join('')}</div></div>
-  <div class="sec"><h3>Numéro d'arrêté</h3><div class="chips" id="fArr">${[['all','Tous'],['avec','Avec n° d\'arrêté'],['sans','Sans n° d\'arrêté']].map(([k,t])=>`<button class="chip ${S.arr===k?'on':''}" data-a="${k}">${t}</button>`).join('')}</div></div>
+  <div class="sec"><div class="sech"><h3>${esc(CFG.categories.type.titre)}</h3>${resetBtn()}</div><div class="chips" id="fTypes">${[0,1,2].map(i=>`<button class="chip ${S.types.has(i)?'on':''}" aria-pressed="${S.types.has(i)}" data-t="${i}"><i style="background:${TYPE_COL[i]}"></i>${TYPE_LAB[i]} <b>${nT[i]}</b></button>`).join('')}</div></div>
+  <div class="sec"><h3>Numéro d'arrêté</h3><div class="chips" id="fArr">${[['all','Tous'],['avec','Avec n° d\'arrêté'],['sans','Sans n° d\'arrêté']].map(([k,t])=>`<button class="chip ${S.arr===k?'on':''}" aria-pressed="${S.arr===k}" data-a="${k}">${t}</button>`).join('')}</div></div>
   ${S.sel?detailHTML():''}
   <div class="sec"><h3 id="lh">Lotissements</h3><div class="list" id="list"></div></div>`;
 }
@@ -280,7 +317,7 @@ function directionHTML(){
     <div class="kpis">${[0,1,2].map(i=>`<div class="kpi"><b style="color:${SRC_COL[i]}">${n[i]}</b><span>${SRC_LAB[i]}</span></div>`).join('')}</div>
     <div class="bar">${[0,1,2].map(i=>`<div style="width:${n[i]/tot*100}%;background:${SRC_COL[i]}"></div>`).join('')}</div>
     ${CFG.categories.direction.note?`<div style="font-size:12px;color:var(--mut)">${esc(CFG.categories.direction.note)}</div>`:''}</div>
-  <div class="sec"><h3>Filtrer par direction</h3><div class="chips" id="fSrc">${[0,1,2].map(i=>`<button class="chip ${S.srcs.has(i)?'on':''}" data-s="${i}"><i style="background:${SRC_COL[i]}"></i>${SRC_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
+  <div class="sec"><div class="sech"><h3>Filtrer par direction</h3>${resetBtn()}</div><div class="chips" id="fSrc">${[0,1,2].map(i=>`<button class="chip ${S.srcs.has(i)?'on':''}" aria-pressed="${S.srcs.has(i)}" data-s="${i}"><i style="background:${SRC_COL[i]}"></i>${SRC_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
   <div class="sec"><h3>${esc(CFG.categories.direction.titre)} × ${esc(CFG.categories.type.titre)}</h3><table><tr><th></th>${TYPE_LAB.map(t=>`<th>${esc(t)}</th>`).join('')}<th>Total</th></tr>${tbl}</table></div>
   <div class="sec"><h3>Rechercher</h3><input type="search" id="q" placeholder="Nom du lotissement…" value="${esc(S.q)}" autocomplete="off"></div>
   ${S.sel?detailHTML():''}
@@ -296,7 +333,7 @@ function confHTML(){
     <div class="kpis"><div class="kpi"><b>${tot}</b><span>lotissements</span></div><div class="kpi"><b style="color:${CONF_COL[1]}">${n[1]}</b><span>${esc(CONF_LAB[1])}</span></div><div class="kpi"><b style="color:${CONF_COL[0]}">${n[0]}</b><span>${esc(CONF_LAB[0])}</span></div></div>
     <div class="bar">${idx.map(i=>`<div style="width:${n[i]/tot*100}%;background:${CONF_COL[i]}"></div>`).join('')}</div>
     <div style="font-size:12px;color:var(--mut)">${esc(CONF_LAB[1])} : ${pct(n[1])} % · ${esc(CONF_LAB[0])} : ${pct(n[0])} %.${CFG.categories.conformite.note?' '+esc(CFG.categories.conformite.note)+'.':''}</div></div>
-  <div class="sec"><h3>Filtrer par conformité</h3><div class="chips" id="fConf">${idx.map(i=>`<button class="chip ${S.confs.has(i)?'on':''}" data-c="${i}"><i style="background:${CONF_COL[i]}"></i>${CONF_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
+  <div class="sec"><div class="sech"><h3>Filtrer par conformité</h3>${resetBtn()}</div><div class="chips" id="fConf">${idx.map(i=>`<button class="chip ${S.confs.has(i)?'on':''}" aria-pressed="${S.confs.has(i)}" data-c="${i}"><i style="background:${CONF_COL[i]}"></i>${CONF_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
   <div class="sec"><h3>${esc(CFG.categories.conformite.titre)} × ${esc(CFG.categories.direction.titre)}</h3><table>${head}${[0,1,2].map(s=>row(SRC_LAB[s],p=>p.s===s)).join('')}</table></div>
   <div class="sec"><h3>${esc(CFG.categories.conformite.titre)} × ${esc(CFG.categories.type.titre)}</h3><table>${head}${[0,1,2].map(s=>row(TYPE_LAB[s],p=>p.t===s)).join('')}</table></div>
   <div class="sec"><h3>Rechercher</h3><input type="search" id="q" placeholder="Nom du lotissement…" value="${esc(S.q)}" autocomplete="off"></div>
@@ -336,10 +373,11 @@ function detailHTML(){
 function bindSide(){
   const q=$('#q');if(q){q.oninput=()=>{S.q=q.value;if(S.sel){S.sel=null;renderSide();$('#q').focus();$('#q').setSelectionRange(S.q.length,S.q.length);}refreshList();applyMap()};
     q.onkeydown=e=>{if(e.key==='Enter'){const r=plans.filter(p=>matches(p));if(r.length>=1)selectPlan(r[0].id)}}}
-  const ft=$('#fTypes');if(ft)ft.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.t;S.types.has(t)?S.types.delete(t):S.types.add(t);b.classList.toggle('on');refreshList();applyMap()};
-  const fa=$('#fArr');if(fa)fa.onclick=e=>{const b=e.target.closest('button');if(!b)return;S.arr=b.dataset.a;fa.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));refreshList();applyMap()};
-  const fc=$('#fConf');if(fc)fc.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.c;S.confs.has(t)?S.confs.delete(t):S.confs.add(t);b.classList.toggle('on');refreshList();applyMap()};
-  const fs=$('#fSrc');if(fs)fs.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.s;S.srcs.has(t)?S.srcs.delete(t):S.srcs.add(t);b.classList.toggle('on');refreshList();applyMap()};
+  const rs=$('#reset');if(rs)rs.onclick=()=>{S.types=new Set([0,1,2]);S.arr='all';S.srcs=new Set([0,1,2]);S.confs=new Set([0,1,2]);renderSide();applyMap()};
+  const ft=$('#fTypes');if(ft)ft.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.t;S.types.has(t)?S.types.delete(t):S.types.add(t);renderSide();applyMap()};
+  const fa=$('#fArr');if(fa)fa.onclick=e=>{const b=e.target.closest('button');if(!b)return;S.arr=b.dataset.a;renderSide();applyMap()};
+  const fc=$('#fConf');if(fc)fc.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.c;S.confs.has(t)?S.confs.delete(t):S.confs.add(t);renderSide();applyMap()};
+  const fs=$('#fSrc');if(fs)fs.onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=+b.dataset.s;S.srcs.has(t)?S.srcs.delete(t):S.srcs.add(t);renderSide();applyMap()};
 }
 function refreshList(){
   const el=$('#list');if(!el)return;
