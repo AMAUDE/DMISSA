@@ -1,0 +1,48 @@
+{
+  "categories": {
+    "type": {
+      "titre": "Statut du lotissement",
+      "valeurs": [
+        {
+          "libelle": "Approuvé",
+          "couleur": "#2e9e6b",
+          "source": "NORMAL"
+        },
+        {
+          "libelle": "En régularisation",
+          "couleur": "#f0a030",
+          "source": "REGULARISATION"
+        },
+        {
+          "libelle": "Inconnu",
+          "couleur": "#bbbbbb"
+        }
+      ]
+    }
+  },
+  "couches": [
+    {
+      "id": "emprises",
+      "nom": "Emprises des plans",
+      "fichier": "emprises.geojson",
+      "type": "polygone",
+      "couleur": "#14919b",
+      "opacite": 0.1,
+      "visible": true,
+      "champ_etiquette": "nom",
+      "champs_info": [
+        "nom",
+        "code_barre",
+        "nb_lots"
+      ]
+    },
+    {
+      "id": "reperes",
+      "nom": "Repères",
+      "fichier": "reperes.geojson",
+      "type": "point",
+      "couleur": "#d9342b",
+      "visible": false
+    }
+  ]
+}
