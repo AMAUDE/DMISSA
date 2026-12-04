@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BINGERVILLE</title>
+<title>Plans de lotissement</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header>
-  <div class="brand"><img class="logo" src="logo.png" alt="ANKO Technology"><div><b>ANKO</b><span>Plans de Lotissement · Bingerville</span></div></div>
+  <div class="brand"><img class="logo" src="logo.png" alt="ANKO Technology"><div><b>ANKO</b><span id="locsub">Plans de Lotissement</span></div></div>
+  <select id="loc" title="Changer de localité" hidden></select>
   <nav id="tabs">
     <button data-mode="overview" class="on">Vue d'ensemble</button>
     <button data-mode="direction">Direction</button>

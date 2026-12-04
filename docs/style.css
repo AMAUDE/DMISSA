@@ -51,3 +51,6 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;color:#fff}
 .empty{color:var(--mut);font-style:italic;padding:6px 0}
 @media(max-width:800px){aside{width:100%;max-height:45vh}main{flex-direction:column-reverse}}
+
+#loc{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+#loc option{color:#0f2a43}
