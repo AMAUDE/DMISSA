@@ -54,3 +54,5 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 
 #loc{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
 #loc option{color:#0f2a43}
+#couches{position:absolute;top:56px;right:12px;background:#fffffff2;border-radius:10px;box-shadow:0 2px 8px #0003;padding:10px 12px;font-size:12.5px;z-index:2;max-width:220px}
+#couches label{display:flex;align-items:center;gap:7px;margin:5px 0;cursor:pointer}#couches i{width:12px;height:12px;border-radius:3px;display:inline-block;flex:none}

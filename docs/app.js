@@ -1,8 +1,28 @@
 'use strict';
 /* ====== constantes ====== */
-const TYPE_LAB=['Normal','Régularisation','Non renseigné'], TYPE_COL=['#2e9e6b','#f0a030','#9aa5b1'];
-const SRC_LAB=['DU','DTC','Non renseigné'], SRC_COL=['#1f6fd1','#8e44ad','#9aa5b1'];
-const CONF_LAB=['Non conforme','Conforme','Non renseigné'], CONF_COL=['#d9342b','#2e9e6b','#9aa5b1'];
+/* Valeurs par défaut ; chaque localité peut les remplacer dans data/<localité>/config.json (rubrique « categories »).
+   Ordre des valeurs : code 0, code 1, puis « non renseigné » (code 2). */
+const CFG_DEFAUT={
+  categories:{
+    type:{titre:'Type de plan',valeurs:[{libelle:'Normal',couleur:'#2e9e6b',source:'NORMAL'},{libelle:'Régularisation',couleur:'#f0a030',source:'REGULARISATION'},{libelle:'Non renseigné',couleur:'#9aa5b1'}]},
+    direction:{titre:'Direction source',note:"DU : Direction de l'Urbanisme · DTC : Direction de la Topographie et de la Cartographie",valeurs:[{libelle:'DU',couleur:'#1f6fd1',source:'DU'},{libelle:'DTC',couleur:'#8e44ad',source:'DTC'},{libelle:'Non renseigné',couleur:'#9aa5b1'}]},
+    conformite:{titre:'Conformité du plan',note:'Selon le champ « classe » de la couche',valeurs:[{libelle:'Non conforme',couleur:'#d9342b',source:'non_conforme'},{libelle:'Conforme',couleur:'#2e9e6b',source:'conforme'},{libelle:'Non renseigné',couleur:'#9aa5b1'}]}
+  },
+  couches:[]
+};
+let CFG=CFG_DEFAUT,TYPE_LAB,TYPE_COL,SRC_LAB,SRC_COL,CONF_LAB,CONF_COL;
+function appliquerConfig(c){
+  const cat={...CFG_DEFAUT.categories};
+  for(const k of Object.keys(cat)){
+    const u=c&&c.categories&&c.categories[k];if(!u)continue;
+    const d=cat[k],vals=d.valeurs.map((v,i)=>({...v,...((u.valeurs||[])[i]||{})}));
+    cat[k]={...d,...u,valeurs:vals};
+  }
+  CFG={categories:cat,couches:Array.isArray(c&&c.couches)?c.couches:[]};
+  const lab=k=>cat[k].valeurs.map(v=>v.libelle),col=k=>cat[k].valeurs.map(v=>v.couleur);
+  TYPE_LAB=lab('type');TYPE_COL=col('type');SRC_LAB=lab('direction');SRC_COL=col('direction');CONF_LAB=lab('conformite');CONF_COL=col('conformite');
+}
+appliquerConfig(null);
 const COL_A='#1f6fd1', COL_B='#f0a030', RED='#d9342b';
 const ZCOL=['#1f6fd1','#f0a030','#8e44ad','#14919b'], ZLET=['A','B','C','D'];
 const $=s=>document.querySelector(s);
@@ -12,7 +32,7 @@ const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(
 /* ====== état ====== */
 const S={mode:'overview',q:'',types:new Set([0,1,2]),arr:'all',srcs:new Set([0,1,2]),confs:new Set([0,1,2]),sel:null,zone:null,counts:{}};
 let plans=[],byId={},zones=[],map,loaded=false;
-let LOC=null,PFX='';
+let LOC=null,PFX='',DOSSIER='';
 
 /* ====== utilisateur (collaboration) ====== */
 function user(){return localStorage.getItem('dmissa_user')||''}
@@ -25,11 +45,11 @@ function showUser(){}
 
 
 /* ====== localités ====== */
-async function chargerLocalites(){
+async function chargerLocalites(forcee){
   const cfg=await fetch('data/localites.json?v='+Date.now()).then(r=>r.json());
   const liste=cfg.localites||[];
   if(!liste.length)throw new Error('Aucune localité dans data/localites.json');
-  const demandee=new URLSearchParams(location.search).get('loc');
+  const demandee=forcee||new URLSearchParams(location.search).get('loc');
   const choisie=liste.find(l=>l.id===demandee)||liste.find(l=>l.id===cfg.defaut)||liste[0];
   return {liste,choisie};
 }
@@ -39,21 +59,34 @@ function afficherLocalites(liste,choisie){
   const sel=$('#loc');if(!sel)return;
   sel.innerHTML=liste.map(l=>`<option value="${esc(l.id)}"${l.id===choisie.id?' selected':''}>${esc(l.nom)}</option>`).join('');
   sel.hidden=liste.length<2;
-  sel.onchange=()=>{const u=new URL(location.href);u.searchParams.set('loc',sel.value);location.href=u.toString()};
+  sel.onchange=()=>changerLocalite(sel.value);
 }
 
 /* ====== données ====== */
-async function boot(){
+/* Change de localité sans recharger la page : on vide l'état, la carte, puis on relance le chargement. */
+function changerLocalite(id){
+  try{const u=new URL(location.href);u.searchParams.set('loc',id);history.replaceState(null,'',u.toString())}catch{}
+  if(map){map.remove();map=null}
+  loaded=false;plans=[];byId={};zones=[];cmtTarget=null;
+  for(const k of Object.keys(COUCHES_VIS))delete COUCHES_VIS[k];
+  Object.assign(S,{mode:'overview',q:'',types:new Set([0,1,2]),arr:'all',srcs:new Set([0,1,2]),confs:new Set([0,1,2]),sel:null,zone:null});
+  $('#side').innerHTML='';$('#legend').innerHTML='';$('#couches').hidden=true;hint('');
+  const ld=$('#loader');ld.textContent='Chargement des plans…';ld.style.display='';
+  boot(id);
+}
+async function boot(forcee){
   let liste;
-  try{({liste,choisie:LOC}=await chargerLocalites());}
+  try{({liste,choisie:LOC}=await chargerLocalites(forcee));}
   catch(e){$('#loader').textContent='Impossible de charger la liste des localités.';console.error(e);return}
   PFX=LOC.commentaires_sans_prefixe?'':LOC.id+'/';
   afficherLocalites(liste,LOC);
   const D='data/'+encodeURIComponent(LOC.dossier||LOC.id)+'/', v='?v='+Date.now();
-  let p,z,l;
-  try{[p,z,l]=await Promise.all([fetch(D+'plans.json'+v).then(r=>r.json()),fetch(D+'zones.geojson'+v).then(r=>r.json()),fetch(D+'lots.geojson'+v).then(r=>r.json())]);}
+  let p,z,l,c;
+  try{[p,z,l,c]=await Promise.all([fetch(D+'plans.json'+v).then(r=>r.json()),fetch(D+'zones.geojson'+v).then(r=>r.json()),fetch(D+'lots.geojson'+v).then(r=>r.json()),fetch(D+'config.json'+v).then(r=>r.ok?r.json():null).catch(()=>null)]);}
   catch(e){$('#loader').textContent='Données introuvables pour '+LOC.nom+'.';console.error(e);return}
-  plans=p.map(x=>({...x,t:x.type==='NORMAL'?0:x.type==='REGULARISATION'?1:2,s:x.source==='DU'?0:x.source==='DTC'?1:2,a:x.arrete?1:0,cf:x.conformite==='conforme'?1:x.conformite==='non_conforme'?0:2,k:norm(x.nom+' '+(x.barcode||''))}));
+  appliquerConfig(c);DOSSIER=D;
+  const code=(k,v)=>{const n=norm(v).trim(),i=CFG.categories[k].valeurs.slice(0,2).findIndex(x=>x.source!=null&&norm(x.source).trim()===n);return i<0?2:i};
+  plans=p.map(x=>({...x,t:code('type',x.type),s:code('direction',x.source),a:x.arrete?1:0,cf:code('conformite',x.conformite),k:norm(x.nom+' '+(x.barcode||''))}));
   plans.forEach(x=>byId[x.id]=x);
   zones=z.features.filter(f=>f.geometry).map(f=>({id:f.properties.id,plans:f.properties.plans||[],conflit:!!f.properties.conflit,bbox:bboxOf(f.geometry)}));
   initMap(l,z);
@@ -87,6 +120,7 @@ function initMap(lots,zonesGJ){
     map.addLayer({id:'zones-line',type:'line',source:'zones',layout:{visibility:'none'},paint:{'line-color':RED,'line-width':2,'line-dasharray':[2,1.5]}});
     map.addLayer({id:'zone-sel',type:'line',source:'zones',layout:{visibility:'none'},filter:['==',['get','id'],-1],paint:{'line-color':'#111','line-width':3}});
     map.addLayer({id:'labels',type:'symbol',source:'labels',minzoom:11.5,layout:{'text-field':['get','nom'],'text-font':['Open Sans Semibold'],'text-size':12,'text-max-width':9,'text-padding':4},paint:{'text-color':'#0f2a43','text-halo-color':'#fff','text-halo-width':1.6}});
+    ajouterCouches();
     map.on('click','lots-fill',onLotClick);map.on('click','chev-lots',onLotClick);
     map.on('click','zones-fill',e=>{const f=e.features[0];if(S.mode==='chev')selectZone(f.properties.id)});
     ['lots-fill','chev-lots','zones-fill'].forEach(l=>{map.on('mouseenter',l,()=>map.getCanvas().style.cursor='pointer');map.on('mouseleave',l,()=>map.getCanvas().style.cursor='')});
@@ -103,6 +137,40 @@ function onLotClick(e){
 $('#basemap').onclick=e=>{const b=e.target.closest('button');if(!b||!map)return;
   document.querySelectorAll('#basemap button').forEach(x=>x.classList.toggle('on',x===b));
   map.setLayoutProperty('plan','visibility',b.dataset.b==='plan'?'visible':'none');map.setLayoutProperty('sat','visibility',b.dataset.b==='sat'?'visible':'none')};
+
+/* ====== couches supplémentaires (rubrique « couches » de config.json) ====== */
+const COUCHES_VIS={};
+function couchesDef(){return CFG.couches.filter(c=>c&&c.id&&c.fichier)}
+function ajouterCouches(){
+  const defs=couchesDef();
+  defs.forEach(c=>{
+    const id='x-'+c.id,col=c.couleur||'#14919b',vis=c.visible!==false;COUCHES_VIS[c.id]=vis;
+    const lay=vis?'visible':'none';
+    map.addSource(id,{type:'geojson',data:DOSSIER+encodeURIComponent(c.fichier)+'?v='+Date.now()});
+    const t=c.type||'polygone',ids=[];
+    if(t==='point'){map.addLayer({id:id+'-pt',type:'circle',source:id,layout:{visibility:lay},paint:{'circle-color':col,'circle-radius':c.taille||5,'circle-stroke-color':'#fff','circle-stroke-width':1}},'labels');ids.push(id+'-pt')}
+    else if(t==='ligne'){map.addLayer({id:id+'-ln',type:'line',source:id,layout:{visibility:lay},paint:{'line-color':col,'line-width':c.epaisseur||2}},'labels');ids.push(id+'-ln')}
+    else{map.addLayer({id:id+'-fl',type:'fill',source:id,layout:{visibility:lay},paint:{'fill-color':col,'fill-opacity':c.opacite??0.25}},'labels');
+         map.addLayer({id:id+'-ln',type:'line',source:id,layout:{visibility:lay},paint:{'line-color':col,'line-width':c.epaisseur||1.5}},'labels');ids.push(id+'-fl',id+'-ln')}
+    if(c.champ_etiquette){map.addLayer({id:id+'-lb',type:'symbol',source:id,minzoom:c.zoom_etiquette||13,layout:{visibility:lay,'text-field':['to-string',['get',c.champ_etiquette]],'text-font':['Open Sans Semibold'],'text-size':11},paint:{'text-color':col,'text-halo-color':'#fff','text-halo-width':1.4}});ids.push(id+'-lb')}
+    c._ids=ids;
+    const clic=ids.find(x=>!x.endsWith('-lb'));
+    map.on('click',clic,e=>{const f=e.features[0],pr=f.properties||{};
+      const champs=(c.champs_info&&c.champs_info.length?c.champs_info:Object.keys(pr).slice(0,8));
+      const lignes=champs.filter(k=>pr[k]!=null&&pr[k]!=='').map(k=>`<div><span style="color:#6b7a8c">${esc(k)}</span> : ${esc(pr[k])}</div>`).join('');
+      new maplibregl.Popup({closeButton:false,maxWidth:'280px'}).setLngLat(e.lngLat).setHTML(`<b>${esc(c.nom||c.id)}</b>${lignes||''}`).addTo(map)});
+    map.on('mouseenter',clic,()=>map.getCanvas().style.cursor='pointer');map.on('mouseleave',clic,()=>map.getCanvas().style.cursor='');
+  });
+  const box=$('#couches');if(!box)return;
+  box.hidden=!defs.length;
+  box.innerHTML='<b>Couches</b>'+defs.map(c=>`<label><input type="checkbox" data-c="${esc(c.id)}"${COUCHES_VIS[c.id]?' checked':''}><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</label>`).join('');
+  box.onchange=e=>{const id=e.target.dataset.c,c=defs.find(x=>x.id===id);if(!c)return;COUCHES_VIS[id]=e.target.checked;
+    c._ids.forEach(l=>map.setLayoutProperty(l,'visibility',e.target.checked?'visible':'none'));legend()};
+}
+function legendeCouches(){
+  const on=couchesDef().filter(c=>COUCHES_VIS[c.id]);if(!on.length)return '';
+  return '<b style="display:block;margin-top:8px">Couches</b>'+on.map(c=>`<div><i style="background:${esc(c.couleur||'#14919b')}"></i>${esc(c.nom||c.id)}</div>`).join('');
+}
 
 /* ====== filtrage ====== */
 function matches(p,ignoreQ){
@@ -149,11 +217,11 @@ function applyMap(){
 }
 function legend(){
   const row=(c,t)=>`<div><i style="background:${c}"></i>${t}</div>`;let h='';
-  if(S.mode==='overview')h='<b>Type de plan</b>'+TYPE_LAB.map((t,i)=>row(TYPE_COL[i],t)).join('');
-  else if(S.mode==='conf')h='<b>Conformité du plan</b>'+[1,0,2].filter(i=>i<2||plans.some(p=>p.cf===2)).map(i=>row(CONF_COL[i],CONF_LAB[i])).join('')+'<div style="color:#6b7a8c;max-width:170px">Selon le champ « classe » de la couche</div>';
-  else if(S.mode==='direction')h='<b>Direction source</b>'+SRC_LAB.map((t,i)=>row(SRC_COL[i],t)).join('');
+  if(S.mode==='overview')h='<b>'+esc(CFG.categories.type.titre)+'</b>'+TYPE_LAB.map((t,i)=>row(TYPE_COL[i],t)).join('');
+  else if(S.mode==='conf')h='<b>'+esc(CFG.categories.conformite.titre)+'</b>'+[1,0,2].filter(i=>i<2||plans.some(p=>p.cf===2)).map(i=>row(CONF_COL[i],CONF_LAB[i])).join('')+(CFG.categories.conformite.note?'<div style="color:#6b7a8c;max-width:170px">'+esc(CFG.categories.conformite.note)+'</div>':'');
+  else if(S.mode==='direction')h='<b>'+esc(CFG.categories.direction.titre)+'</b>'+SRC_LAB.map((t,i)=>row(SRC_COL[i],t)).join('');
   else h='<b>Chevauchement</b>'+row(RED,'Zone de chevauchement')+(S.zone?ZCOL.map((c,i)=>row(c,'Lotissement '+ZLET[i])).join('')+'<div style="color:#6b7a8c">Zoomez pour voir les lots</div>':'<div style="color:#6b7a8c">Zoomez pour voir les lots<br>en conflit</div>');
-  $('#legend').innerHTML=h;
+  $('#legend').innerHTML=h+legendeCouches();
 }
 function hint(t){const h=$('#hint');if(!t){h.style.display='none';return}h.textContent=t;h.style.display='block'}
 
@@ -198,7 +266,7 @@ function overviewHTML(){
   return `
   <div class="sec"><div class="kpis"><div class="kpi"><b>${plans.length}</b><span>lotissements</span></div><div class="kpi"><b>${nA}</b><span>avec n° d'arrêté</span></div><div class="kpi"><b>${plans.length-nA}</b><span>sans n° d'arrêté</span></div></div></div>
   <div class="sec"><h3>Rechercher un lotissement</h3><input type="search" id="q" placeholder="Nom du lotissement ou code-barre…" value="${esc(S.q)}" autocomplete="off"></div>
-  <div class="sec"><h3>Type de plan</h3><div class="chips" id="fTypes">${[0,1,2].map(i=>`<button class="chip ${S.types.has(i)?'on':''}" data-t="${i}"><i style="background:${TYPE_COL[i]}"></i>${TYPE_LAB[i]} <b>${nT[i]}</b></button>`).join('')}</div></div>
+  <div class="sec"><h3>${esc(CFG.categories.type.titre)}</h3><div class="chips" id="fTypes">${[0,1,2].map(i=>`<button class="chip ${S.types.has(i)?'on':''}" data-t="${i}"><i style="background:${TYPE_COL[i]}"></i>${TYPE_LAB[i]} <b>${nT[i]}</b></button>`).join('')}</div></div>
   <div class="sec"><h3>Numéro d'arrêté</h3><div class="chips" id="fArr">${[['all','Tous'],['avec','Avec n° d\'arrêté'],['sans','Sans n° d\'arrêté']].map(([k,t])=>`<button class="chip ${S.arr===k?'on':''}" data-a="${k}">${t}</button>`).join('')}</div></div>
   ${S.sel?detailHTML():''}
   <div class="sec"><h3 id="lh">Lotissements</h3><div class="list" id="list"></div></div>`;
@@ -208,12 +276,12 @@ function directionHTML(){
   const tot=plans.length;
   const tbl=[0,1,2].map(i=>`<tr><td><i class="dot" style="background:${SRC_COL[i]};display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px"></i>${SRC_LAB[i]}</td>${[0,1,2].map(t=>`<td>${plans.filter(p=>p.s===i&&p.t===t).length}</td>`).join('')}<td><b>${n[i]}</b></td></tr>`).join('');
   return `
-  <div class="sec"><h3>Direction source des plans</h3>
+  <div class="sec"><h3>${esc(CFG.categories.direction.titre)}</h3>
     <div class="kpis">${[0,1,2].map(i=>`<div class="kpi"><b style="color:${SRC_COL[i]}">${n[i]}</b><span>${SRC_LAB[i]}</span></div>`).join('')}</div>
     <div class="bar">${[0,1,2].map(i=>`<div style="width:${n[i]/tot*100}%;background:${SRC_COL[i]}"></div>`).join('')}</div>
-    <div style="font-size:12px;color:var(--mut)">DU : Direction de l'Urbanisme · DTC : Direction de la Topographie et de la Cartographie</div></div>
+    ${CFG.categories.direction.note?`<div style="font-size:12px;color:var(--mut)">${esc(CFG.categories.direction.note)}</div>`:''}</div>
   <div class="sec"><h3>Filtrer par direction</h3><div class="chips" id="fSrc">${[0,1,2].map(i=>`<button class="chip ${S.srcs.has(i)?'on':''}" data-s="${i}"><i style="background:${SRC_COL[i]}"></i>${SRC_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
-  <div class="sec"><h3>Direction × type de plan</h3><table><tr><th></th><th>Normal</th><th>Régul.</th><th>N.R.</th><th>Total</th></tr>${tbl}</table></div>
+  <div class="sec"><h3>${esc(CFG.categories.direction.titre)} × ${esc(CFG.categories.type.titre)}</h3><table><tr><th></th>${TYPE_LAB.map(t=>`<th>${esc(t)}</th>`).join('')}<th>Total</th></tr>${tbl}</table></div>
   <div class="sec"><h3>Rechercher</h3><input type="search" id="q" placeholder="Nom du lotissement…" value="${esc(S.q)}" autocomplete="off"></div>
   ${S.sel?detailHTML():''}
   <div class="sec"><h3 id="lh">Lotissements</h3><div class="list" id="list"></div></div>`;
@@ -222,15 +290,15 @@ function confHTML(){
   const n=[0,1,2].map(i=>plans.filter(p=>p.cf===i).length),tot=plans.length,pct=v=>Math.round(v/tot*100);
   const showNR=n[2]>0, idx=showNR?[1,0,2]:[1,0];
   const row=(lab,f)=>`<tr><td>${lab}</td>${idx.map(i=>`<td>${plans.filter(p=>f(p)&&p.cf===i).length}</td>`).join('')}<td><b>${plans.filter(f).length}</b></td></tr>`;
-  const head=`<tr><th></th>${idx.map(i=>`<th>${CONF_LAB[i]==='Non conforme'?'Non conf.':CONF_LAB[i]}</th>`).join('')}<th>Total</th></tr>`;
+  const head=`<tr><th></th>${idx.map(i=>`<th>${esc(CONF_LAB[i])}</th>`).join('')}<th>Total</th></tr>`;
   return `
-  <div class="sec"><h3>Conformité des plans</h3>
-    <div class="kpis"><div class="kpi"><b>${tot}</b><span>lotissements</span></div><div class="kpi"><b style="color:${CONF_COL[1]}">${n[1]}</b><span>conformes</span></div><div class="kpi"><b style="color:${CONF_COL[0]}">${n[0]}</b><span>non conformes</span></div></div>
+  <div class="sec"><h3>${esc(CFG.categories.conformite.titre)}</h3>
+    <div class="kpis"><div class="kpi"><b>${tot}</b><span>lotissements</span></div><div class="kpi"><b style="color:${CONF_COL[1]}">${n[1]}</b><span>${esc(CONF_LAB[1])}</span></div><div class="kpi"><b style="color:${CONF_COL[0]}">${n[0]}</b><span>${esc(CONF_LAB[0])}</span></div></div>
     <div class="bar">${idx.map(i=>`<div style="width:${n[i]/tot*100}%;background:${CONF_COL[i]}"></div>`).join('')}</div>
-    <div style="font-size:12px;color:var(--mut)">${pct(n[1])} % des lotissements sont conformes · ${pct(n[0])} % non conformes. Conformité issue du champ « classe » de la couche.</div></div>
+    <div style="font-size:12px;color:var(--mut)">${esc(CONF_LAB[1])} : ${pct(n[1])} % · ${esc(CONF_LAB[0])} : ${pct(n[0])} %.${CFG.categories.conformite.note?' '+esc(CFG.categories.conformite.note)+'.':''}</div></div>
   <div class="sec"><h3>Filtrer par conformité</h3><div class="chips" id="fConf">${idx.map(i=>`<button class="chip ${S.confs.has(i)?'on':''}" data-c="${i}"><i style="background:${CONF_COL[i]}"></i>${CONF_LAB[i]} <b>${n[i]}</b></button>`).join('')}</div></div>
-  <div class="sec"><h3>Conformité × direction</h3><table>${head}${[0,1,2].map(s=>row(SRC_LAB[s],p=>p.s===s)).join('')}</table></div>
-  <div class="sec"><h3>Conformité × type de plan</h3><table>${head}${[0,1,2].map(s=>row(TYPE_LAB[s],p=>p.t===s)).join('')}</table></div>
+  <div class="sec"><h3>${esc(CFG.categories.conformite.titre)} × ${esc(CFG.categories.direction.titre)}</h3><table>${head}${[0,1,2].map(s=>row(SRC_LAB[s],p=>p.s===s)).join('')}</table></div>
+  <div class="sec"><h3>${esc(CFG.categories.conformite.titre)} × ${esc(CFG.categories.type.titre)}</h3><table>${head}${[0,1,2].map(s=>row(TYPE_LAB[s],p=>p.t===s)).join('')}</table></div>
   <div class="sec"><h3>Rechercher</h3><input type="search" id="q" placeholder="Nom du lotissement…" value="${esc(S.q)}" autocomplete="off"></div>
   ${S.sel?detailHTML():''}
   <div class="sec"><h3 id="lh">Lotissements</h3><div class="list" id="list"></div></div>`;
