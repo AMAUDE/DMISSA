@@ -95,20 +95,30 @@ function bboxOf(g){let a=[1e9,1e9,-1e9,-1e9];const w=c=>{if(typeof c[0]==='numbe
 function allBbox(list){return list.reduce((a,p)=>[Math.min(a[0],p.bbox[0]),Math.min(a[1],p.bbox[1]),Math.max(a[2],p.bbox[2]),Math.max(a[3],p.bbox[3])],[1e9,1e9,-1e9,-1e9])}
 
 /* ====== carte ====== */
-const BASES={
-  plan:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'],attr:'Esri, HERE, Garmin, © OpenStreetMap'},
-  sat:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],attr:'Esri World Imagery'},
-  ref:{tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],attr:'Esri'}
+/* Sources d'imagerie (tuiles raster). Chaque fond de carte empile une ou plusieurs couches. */
+const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
+const TUILES={
+  esri_gris:{tiles:[ESRI+'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'],maxzoom:16,attr:'Esri, HERE, Garmin, © OpenStreetMap'},
+  esri_rues:{tiles:[ESRI+'World_Street_Map/MapServer/tile/{z}/{y}/{x}'],maxzoom:19,attr:'Esri, HERE, Garmin, © OpenStreetMap'},
+  osm:{tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],maxzoom:19,attr:'© contributeurs OpenStreetMap'},
+  esri_sat:{tiles:[ESRI+'World_Imagery/MapServer/tile/{z}/{y}/{x}'],maxzoom:19,attr:'Esri, Maxar, Earthstar Geographics'},
+  esri_ref:{tiles:[ESRI+'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],maxzoom:19,attr:'Esri'},
+  esri_routes:{tiles:[ESRI+'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'],maxzoom:19,attr:'Esri'}
 };
+const FONDS=[
+  {id:'plan',nom:'Plan clair',groupe:'Plans',couches:['esri_gris']},
+  {id:'rues',nom:'Rues',groupe:'Plans',couches:['esri_rues']},
+  {id:'osm',nom:'OpenStreetMap',groupe:'Plans',couches:['osm']},
+  {id:'sat',nom:'Satellite',groupe:'Imagerie',couches:['esri_sat']},
+  {id:'hyb',nom:'Hybride',groupe:'Imagerie',couches:['esri_sat','esri_routes','esri_ref']}
+];
 let FOND='plan',OPAC=0.6;
 function initMap(lots,zonesGJ){
   const b=allBbox(plans);
   map=new maplibregl.Map({container:'map',bounds:[[b[0],b[1]],[b[2],b[3]]],fitBoundsOptions:{padding:40},
     style:{version:8,glyphs:'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',sources:{
-      plan:{type:'raster',tiles:BASES.plan.tiles,tileSize:256,maxzoom:16,attribution:BASES.plan.attr},
-      sat:{type:'raster',tiles:BASES.sat.tiles,tileSize:256,maxzoom:19,attribution:BASES.sat.attr},
-      ref:{type:'raster',tiles:BASES.ref.tiles,tileSize:256,maxzoom:19,attribution:BASES.ref.attr}},
-      layers:[{id:'plan',type:'raster',source:'plan',layout:{visibility:FOND==='plan'?'visible':'none'}},{id:'sat',type:'raster',source:'sat',layout:{visibility:FOND==='plan'?'none':'visible'}},{id:'ref',type:'raster',source:'ref',layout:{visibility:FOND==='hyb'?'visible':'none'}}]}});
+      ...Object.fromEntries(Object.entries(TUILES).map(([k,t])=>[k,{type:'raster',tiles:t.tiles,tileSize:256,maxzoom:t.maxzoom,attribution:t.attr}]))},
+      layers:Object.keys(TUILES).map(k=>({id:k,type:'raster',source:k,layout:{visibility:couchesFond().includes(k)?'visible':'none'}}))}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false,visualizePitch:false}),'top-right');
   map.addControl(new CtrlVueEnsemble(),'top-right');
   try{map.addControl(new maplibregl.FullscreenControl({container:$('#mapwrap')}),'top-right')}catch{}
@@ -139,14 +149,20 @@ function onLotClick(e){
   const btn=S.mode==='chev'?'':`<button class="lnk" onclick="selectPlan(${p.id})">Isoler ce lotissement →</button>`;
   infobulle(e.lngLat,esc(p.nom),`<div>${lot||'<span class="k">Entité sans numéro</span>'}</div><div style="margin-top:6px">${planTags(p)}</div>${btn}`);
 }
+function couchesFond(){return (FONDS.find(f=>f.id===FOND)||FONDS[0]).couches}
+function construireFonds(){
+  const grp=[...new Set(FONDS.map(f=>f.groupe))];
+  $('#basemap').innerHTML=grp.map(g=>`<div class="fg">${esc(g)}</div>`+FONDS.filter(f=>f.groupe===g).map(f=>`<button type="button" role="radio" data-b="${f.id}" aria-checked="${f.id===FOND}" class="${f.id===FOND?'on':''}"><span class="sw sw-${f.id}"></span>${esc(f.nom)}</button>`).join('')).join('');
+}
+construireFonds();
 function appliquerFond(){
   document.querySelectorAll('#basemap button').forEach(x=>{const on=x.dataset.b===FOND;x.classList.toggle('on',on);x.setAttribute('aria-checked',on)});
-  if(!map)return;const v=(l,o)=>map.setLayoutProperty(l,'visibility',o?'visible':'none');
-  v('plan',FOND==='plan');v('sat',FOND!=='plan');v('ref',FOND==='hyb');
+  if(!map)return;const on=couchesFond();
+  Object.keys(TUILES).forEach(k=>map.setLayoutProperty(k,'visibility',on.includes(k)?'visible':'none'));
 }
 $('#basemap').onclick=e=>{const b=e.target.closest('button');if(!b)return;FOND=b.dataset.b;appliquerFond()};
-$('#basemap').onkeydown=e=>{if(!/Arrow(Left|Right)/.test(e.key))return;const bs=[...document.querySelectorAll('#basemap button')],i=bs.findIndex(x=>x.dataset.b===FOND);
-  const n=bs[(i+(e.key==='ArrowRight'?1:bs.length-1))%bs.length];FOND=n.dataset.b;appliquerFond();n.focus();e.preventDefault()};
+$('#basemap').onkeydown=e=>{if(!/Arrow(Left|Right|Up|Down)/.test(e.key))return;const bs=[...document.querySelectorAll('#basemap button')],i=bs.findIndex(x=>x.dataset.b===FOND);
+  const n=bs[(i+(/Right|Down/.test(e.key)?1:bs.length-1))%bs.length];FOND=n.dataset.b;appliquerFond();n.focus();e.preventDefault()};
 $('#op').oninput=e=>{OPAC=e.target.value/100;$('#opv').textContent=e.target.value+' %';if(map&&map.getLayer('lots-fill'))map.setPaintProperty('lots-fill','fill-opacity',OPAC)};
 /* panneaux repliables (Carte, Légende) */
 const REPLIE={mapctl:innerWidth<800,legend:innerWidth<800};

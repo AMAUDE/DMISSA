@@ -30,9 +30,7 @@
       <button class="ph" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>Carte<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
       <div class="pb">
         <div class="lbl">Fond de carte</div>
-        <div id="basemap" class="seg" role="radiogroup" aria-label="Fond de carte">
-          <button data-b="plan" class="on" role="radio" aria-checked="true">Plan</button><button data-b="sat" role="radio" aria-checked="false">Satellite</button><button data-b="hyb" role="radio" aria-checked="false">Hybride</button>
-        </div>
+        <div id="basemap" class="fonds" role="radiogroup" aria-label="Fond de carte"></div>
         <label class="lbl" for="op">Opacité des lots <output id="opv">60 %</output></label>
         <input type="range" id="op" min="0" max="100" step="5" value="60">
         <div id="couches" hidden></div>
