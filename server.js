@@ -30,7 +30,7 @@ http.createServer(async(req,res)=>{
   }
   if(u.pathname==='/api/comments'&&req.method==='POST'){
     const b=await body(req);
-    if(!b||!/^(plan|zone):\d+$/.test(b.target||'')||!String(b.author||'').trim()||!String(b.text||'').trim())return json(res,400,{error:'invalid'});
+    if(!b||!/^([a-z0-9_-]+\/)?(plan|zone):\d+$/.test(b.target||'')||!String(b.author||'').trim()||!String(b.text||'').trim())return json(res,400,{error:'invalid'});
     db.prepare('INSERT INTO comments(target,author,text,created) VALUES(?,?,?,?)').run(b.target,String(b.author).trim().slice(0,60),String(b.text).trim().slice(0,1000),new Date().toISOString());
     return json(res,201,{ok:true});
   }

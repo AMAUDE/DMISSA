@@ -12,6 +12,7 @@ const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(
 /* ====== état ====== */
 const S={mode:'overview',q:'',types:new Set([0,1,2]),arr:'all',srcs:new Set([0,1,2]),confs:new Set([0,1,2]),sel:null,zone:null,counts:{}};
 let plans=[],byId={},zones=[],map,loaded=false;
+let LOC=null,PFX='';
 
 /* ====== utilisateur (collaboration) ====== */
 function user(){return localStorage.getItem('dmissa_user')||''}
@@ -23,9 +24,35 @@ function askUser(){
 function showUser(){}
 
 
+/* ====== localités ====== */
+async function chargerLocalites(){
+  const cfg=await fetch('data/localites.json?v='+Date.now()).then(r=>r.json());
+  const liste=cfg.localites||[];
+  if(!liste.length)throw new Error('Aucune localité dans data/localites.json');
+  const demandee=new URLSearchParams(location.search).get('loc');
+  const choisie=liste.find(l=>l.id===demandee)||liste.find(l=>l.id===cfg.defaut)||liste[0];
+  return {liste,choisie};
+}
+function afficherLocalites(liste,choisie){
+  document.title='Plans de lotissement · '+choisie.nom;
+  const sub=$('#locsub');if(sub)sub.textContent='Plans de Lotissement · '+choisie.nom;
+  const sel=$('#loc');if(!sel)return;
+  sel.innerHTML=liste.map(l=>`<option value="${esc(l.id)}"${l.id===choisie.id?' selected':''}>${esc(l.nom)}</option>`).join('');
+  sel.hidden=liste.length<2;
+  sel.onchange=()=>{const u=new URL(location.href);u.searchParams.set('loc',sel.value);location.href=u.toString()};
+}
+
 /* ====== données ====== */
 async function boot(){
-  const [p,z,l]=await Promise.all([fetch('data/plans.json?v='+Date.now()).then(r=>r.json()),fetch('data/zones.geojson?v='+Date.now()).then(r=>r.json()),fetch('data/lots.geojson?v='+Date.now()).then(r=>r.json())]);
+  let liste;
+  try{({liste,choisie:LOC}=await chargerLocalites());}
+  catch(e){$('#loader').textContent='Impossible de charger la liste des localités.';console.error(e);return}
+  PFX=LOC.commentaires_sans_prefixe?'':LOC.id+'/';
+  afficherLocalites(liste,LOC);
+  const D='data/'+encodeURIComponent(LOC.dossier||LOC.id)+'/', v='?v='+Date.now();
+  let p,z,l;
+  try{[p,z,l]=await Promise.all([fetch(D+'plans.json'+v).then(r=>r.json()),fetch(D+'zones.geojson'+v).then(r=>r.json()),fetch(D+'lots.geojson'+v).then(r=>r.json())]);}
+  catch(e){$('#loader').textContent='Données introuvables pour '+LOC.nom+'.';console.error(e);return}
   plans=p.map(x=>({...x,t:x.type==='NORMAL'?0:x.type==='REGULARISATION'?1:2,s:x.source==='DU'?0:x.source==='DTC'?1:2,a:x.arrete?1:0,cf:x.conformite==='conforme'?1:x.conformite==='non_conforme'?0:2,k:norm(x.nom+' '+(x.barcode||''))}));
   plans.forEach(x=>byId[x.id]=x);
   zones=z.features.filter(f=>f.geometry).map(f=>({id:f.properties.id,plans:f.properties.plans||[],conflit:!!f.properties.conflit,bbox:bboxOf(f.geometry)}));
@@ -64,7 +91,7 @@ function initMap(lots,zonesGJ){
     map.on('click','zones-fill',e=>{const f=e.features[0];if(S.mode==='chev')selectZone(f.properties.id)});
     ['lots-fill','chev-lots','zones-fill'].forEach(l=>{map.on('mouseenter',l,()=>map.getCanvas().style.cursor='pointer');map.on('mouseleave',l,()=>map.getCanvas().style.cursor='')});
     map.on('zoomend',zoomHint);
-    loaded=true;$('#loader').style.display='none';setMode('overview');
+    loaded=true;$('#loader').style.display='none';setMode('overview');pollCounts();
   });
 }
 function onLotClick(e){
@@ -163,7 +190,7 @@ function renderSide(){
   else if(S.mode==='direction')el.innerHTML=directionHTML();
   else if(S.mode==='conf')el.innerHTML=confHTML();
   else el.innerHTML=chevHTML();
-  bindSide();refreshList();if(S.sel)loadComments('plan:'+S.sel);if(S.zone)loadComments('zone:'+S.zone);
+  bindSide();refreshList();if(S.sel)loadComments(PFX+'plan:'+S.sel);if(S.zone)loadComments(PFX+'zone:'+S.zone);
 }
 function counts(f){const c=[0,0,0];plans.filter(f).forEach(p=>c[0]++);return c[0]}
 function overviewHTML(){
@@ -249,12 +276,12 @@ function bindSide(){
 function refreshList(){
   const el=$('#list');if(!el)return;
   if(S.mode==='chev'){
-    el.innerHTML=zones.map(z=>{const n=S.counts['zone:'+z.id];return `<div class="item" data-z="${z.id}"><div class="n">${esc(zoneName(z))}${n?`<span class="badge">💬${n}</span>`:''}</div><div class="m">${z.plans.slice(0,3).map(i=>tag(SRC_LAB[byId[i].s],SRC_COL[byId[i].s])).join('')}<span class="tag out">Zone ${z.id}</span>${z.conflit?tag('Lots superposés',RED):''}</div></div>`}).join('');
+    el.innerHTML=zones.map(z=>{const n=S.counts[PFX+'zone:'+z.id];return `<div class="item" data-z="${z.id}"><div class="n">${esc(zoneName(z))}${n?`<span class="badge">💬${n}</span>`:''}</div><div class="m">${z.plans.slice(0,3).map(i=>tag(SRC_LAB[byId[i].s],SRC_COL[byId[i].s])).join('')}<span class="tag out">Zone ${z.id}</span>${z.conflit?tag('Lots superposés',RED):''}</div></div>`}).join('');
     el.onclick=e=>{const i=e.target.closest('.item');if(i)selectZone(+i.dataset.z)};return;
   }
   const r=plans.filter(p=>matches(p));
   const lh=$('#lh');if(lh)lh.textContent=r.length+' lotissement'+(r.length>1?'s':'')+(S.q?' trouvé'+(r.length>1?'s':''):'');
-  el.innerHTML=r.length?r.map(p=>{const n=S.counts['plan:'+p.id];return `<div class="item ${S.sel===p.id?'sel':''}" data-p="${p.id}"><div class="n">${esc(p.nom)}${n?`<span class="badge">💬${n}</span>`:''}</div><div class="m">${planTags(p)}</div></div>`}).join(''):'<div class="empty">Aucun lotissement ne correspond.</div>';
+  el.innerHTML=r.length?r.map(p=>{const n=S.counts[PFX+'plan:'+p.id];return `<div class="item ${S.sel===p.id?'sel':''}" data-p="${p.id}"><div class="n">${esc(p.nom)}${n?`<span class="badge">💬${n}</span>`:''}</div><div class="m">${planTags(p)}</div></div>`}).join(''):'<div class="empty">Aucun lotissement ne correspond.</div>';
   el.onclick=e=>{const i=e.target.closest('.item');if(i)selectPlan(+i.dataset.p)};
 }
 
@@ -297,6 +324,6 @@ async function pollCounts(){
   S.counts=await apiCounts();
   if(!document.activeElement||document.activeElement.id!=='q')refreshList();
 }
-setInterval(()=>{pollCounts();if(cmtTarget&&document.activeElement?.id!=='ct')loadComments(cmtTarget)},15000);pollCounts();
+setInterval(()=>{if(LOC)pollCounts();if(cmtTarget&&document.activeElement?.id!=='ct')loadComments(cmtTarget)},15000);
 
 boot();

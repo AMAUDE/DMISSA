@@ -1,7 +1,10 @@
 # Exporte les données de la plateforme depuis le GeoPackage QGIS (sans QGIS ouvert)
 import geopandas as gpd, json, collections, shapely, numpy as np, sys
 GPKG=r'C:\Users\SITC\Desktop\CLAUDE\DMISSA\OUT\Bingerville_plans_liste_excel.gpkg'
-D=r'C:\Users\SITC\Desktop\CLAUDE\DMISSA\PLATEFORME\data'
+# Dossier de sortie : data/<localité> (la localité doit aussi figurer dans data/localites.json)
+LOCALITE='bingerville'
+D=r'C:\Users\SITC\Desktop\CLAUDE\DMISSA\PLATEFORME\data'+'\\'+LOCALITE
+import os; os.makedirs(D,exist_ok=True)
 s=lambda v: v.strip() if isinstance(v,str) and v.strip() not in('','NULL','nan') else None
 g=gpd.read_file(GPKG,layer='plans_liste_excel')
 import pandas as pd
