@@ -1,0 +1,31 @@
+{
+  "categories": {
+    "type": {
+      "titre": "Type de plan",
+      "valeurs": [
+        { "libelle": "Normal", "couleur": "#2e9e6b", "source": "NORMAL" },
+        { "libelle": "Régularisation", "couleur": "#f0a030", "source": "REGULARISATION" },
+        { "libelle": "Non renseigné", "couleur": "#9aa5b1" }
+      ]
+    },
+    "direction": {
+      "titre": "Direction source",
+      "note": "DU : Direction de l'Urbanisme · DTC : Direction de la Topographie et de la Cartographie",
+      "valeurs": [
+        { "libelle": "DU", "couleur": "#1f6fd1", "source": "DU" },
+        { "libelle": "DTC", "couleur": "#8e44ad", "source": "DTC" },
+        { "libelle": "Non renseigné", "couleur": "#9aa5b1" }
+      ]
+    },
+    "conformite": {
+      "titre": "Conformité du plan",
+      "note": "Selon le champ « classe » de la couche",
+      "valeurs": [
+        { "libelle": "Non conforme", "couleur": "#d9342b", "source": "non_conforme" },
+        { "libelle": "Conforme", "couleur": "#2e9e6b", "source": "conforme" },
+        { "libelle": "Non renseigné", "couleur": "#9aa5b1" }
+      ]
+    }
+  },
+  "couches": []
+}

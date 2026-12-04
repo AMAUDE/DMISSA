@@ -22,6 +22,23 @@ Bingerville (`data/bingerville/`) est exportée depuis QGIS par `export_data.py`
 `zones.geojson` (chevauchement_bon), `plans.json` (un enregistrement par plan + emprise utilisée pour le zoom).
 Les commentaires de Bingerville gardent leurs anciennes références (`commentaires_sans_prefixe`) ; ceux des autres localités sont préfixés par leur id.
 
+## Configuration d'une localité (`data/<id>/config.json`, facultatif)
+Sans ce fichier, la localité reprend les réglages de Bingerville. Voir `data/bingerville/config.json` comme modèle.
+
+- `categories` : pour `type`, `direction` et `conformite`, le `titre`, une `note` facultative et trois `valeurs`
+  (dans l'ordre : valeur 0, valeur 1, « non renseigné »). Chaque valeur a un `libelle`, une `couleur`
+  et, pour les deux premières, la `source` : la valeur telle qu'elle figure dans `plans.json`.
+- `couches` : couches supplémentaires affichées sur la carte, avec une case à cocher dans le panneau « Couches ».
+  Chaque couche : `id`, `nom`, `fichier` (GeoJSON en WGS84 posé dans le dossier de la localité),
+  `type` (`polygone`, `ligne` ou `point`), `couleur`, et en option `opacite`, `epaisseur`, `taille`,
+  `visible` (affichée à l'ouverture, oui par défaut), `champ_etiquette`, `zoom_etiquette`,
+  `champs_info` (champs montrés au clic).
+
+Exemple de couche :
+```json
+{ "id": "voirie", "nom": "Voirie", "fichier": "voirie.geojson", "type": "ligne", "couleur": "#555555", "champs_info": ["nom", "largeur"] }
+```
+
 ## Mise en ligne (GitHub Pages)
 `node build-pages.js` génère le dossier `docs/` (site statique). Dans GitHub : Settings → Pages → Source « Deploy from a branch » → branche `main`, dossier `/docs`.
 Adresse du site : https://amaude.github.io/DMISSA/
